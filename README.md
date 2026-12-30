@@ -175,21 +175,29 @@ options:
 ### `viewcal`
 
 This command displays the events that have been scheduled during a given time
-period.
+period. Repeat `next` or `last` to move more than one period:
+
+- `viewcal next next today` shows the day after tomorrow.
+- `viewcal last last week` shows the week before last (Monday through Sunday).
+- `viewcal next next friday` shows the Friday two weeks after this week's Friday.
+- `viewcal last last march` shows March two years ago.
+
+Each `next` cancels one `last`; `this` has no effect. Explicit dates such as
+`2024-02` are absolute and ignore modifiers.
 
 ```
 $ viewcal --help
-usage: viewcal [-h] [--calendar FILE] [-a] [-r] [--show_id] [-v] [{this,next,last}] PERIOD
+usage: viewcal [-h] [--calendar FILE] [-a] [-r] [--show_id] [-v] [{this,next,last} ...] PERIOD
 
 Simple reminder calendar -- viewcal
 
 positional arguments:
-  {this,next,last}  (if left unspecified, defaults to 'this'); show the events for this PERIOD, the next PERIOD, or
-                    the last PERIOD, respectively.
-  PERIOD            (if left unspecified, defaults to 'today'); can be one of: year, month, week, monday, tuesday,
-                    wednesday, thursday, friday, saturday, sunday, today, tomorrow, yesterday, january, february,
-                    march, april, may, june, july, august, september, october, november, december, yyyy-mm-dd, yyyy-
-                    mm, yyyy
+  {this,next,last}  repeat 'next' or 'last' to move forward or backward one period at a time; 'this' leaves the
+                    period unchanged
+  PERIOD            (if left unspecified, defaults to 'today'); can be one of: year, month, week, monday,
+                    tuesday, wednesday, thursday, friday, saturday, sunday, today, tomorrow, yesterday, january,
+                    february, march, april, may, june, july, august, september, october, november, december,
+                    yyyy-mm-dd, yyyy-mm, yyyy
 
 options:
   -h, --help        show this help message and exit

@@ -18,6 +18,7 @@
 # along with mccal.  If not, see <http://www.gnu.org/licenses/>.
 
 import argparse
+from calendar import monthrange
 import re
 import sys
 from datetime import date, timedelta
@@ -26,7 +27,7 @@ from pathlib import Path
 
 def get_events(
     calendar_file, include_snoozes, include_remind_time, show_id,
-    year, month, day, delta
+    start, end
 ):
   with open(calendar_file) as f:
     events = []
@@ -82,10 +83,7 @@ def get_events(
       event_month = remind_event_month if snoozed else event[6]
       event_day = remind_event_day if snoozed else event[7]
 
-      # Construct the dates for the range comparison:
       event_date = date(year=event_year, month=event_month, day=event_day)
-      start = date(year=year, month=month or 1, day=day or 1)
-      end = start if delta is None else start + delta
 
       # Determine whether the event matches the criteria represented by the input to the function:
       if (start <= event_date) and (event_date <= end):
@@ -143,165 +141,72 @@ def format_events(events, verbose):
   return pretty_events
 
 
+def parse_modifier(value):
+  shifts = {'this': 0, 'next': 1, 'last': -1}
+  if value not in shifts:
+    raise argparse.ArgumentTypeError(f"invalid modifier: {value!r} (choose this, next or last)")
+  return shifts[value]
+
+
+def month_bounds(year, month):
+  return date(year, month, 1), date(year, month, monthrange(year, month)[1])
+
+
+def period_bounds(time_period, offset, today):
+  """Return the inclusive date range after applying the combined modifiers."""
+  days = {'yesterday': -1, 'today': 0, 'tomorrow': 1}
+  weekdays = ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')
+  months = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+            'september', 'october', 'november', 'december')
+
+  # Explicit dates are absolute, regardless of modifiers.
+  if m := re.fullmatch(r'(\d{1,4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?', time_period):
+    year, month, day = m.groups()
+    year = int(year)
+    if month is None:
+      return date(year, 1, 1), date(year, 12, 31)
+    if day is None:
+      return month_bounds(year, int(month))
+    start = date(year, int(month), int(day))
+    return start, start
+
+  if time_period in days:
+    start = today + timedelta(days=days[time_period] + offset)
+    return start, start
+
+  if time_period == 'week' or time_period in weekdays:
+    monday = today + timedelta(weeks=offset, days=-today.weekday())
+    if time_period == 'week':
+      return monday, monday + timedelta(days=6)
+    start = monday + timedelta(days=weekdays.index(time_period))
+    return start, start
+
+  if time_period == 'month':
+    # Count months from January, including offsets into earlier years.
+    years, month = divmod(today.month - 1 + offset, 12)
+    return month_bounds(today.year + years, month + 1)
+
+  if time_period in months:
+    return month_bounds(today.year + offset, months.index(time_period) + 1)
+
+  if time_period == 'year':
+    year = today.year + offset
+    return date(year, 1, 1), date(year, 12, 31)
+
+  raise ValueError(f"Illegal time period: {time_period}")
+
+
 def main(
-    calendar_file, modifier, time_period, include_snoozes, include_remind_time,
+    calendar_file, offset, time_period, include_snoozes, include_remind_time,
     show_id, verbose
 ):
-  if m := re.fullmatch(r'(\d{1,4})(-(\d{1,2}))?(-(\d{1,2}))?', time_period):
-    year = int(m.groups()[0])
-    month = int(m.groups()[2]) if m.groups()[2] is not None else None
-    day = int(m.groups()[4]) if m.groups()[4] is not None else None
-    delta = None
-    if day is None and month is None:
-      new_years_day = date(year=year, month=1, day=1)
-      last_day_of_year = new_years_day.replace(year=new_years_day.year+1) - timedelta(days=1)
-      delta = last_day_of_year - new_years_day
-    elif day is None:
-      first_of_month = date(year=year, month=month, day=1)
-      end_of_month = first_of_month.replace(
-        month=first_of_month.month+1 if first_of_month.month != 12 else 1,
-        year=first_of_month.year+1 if first_of_month.month == 12 else first_of_month.year
-      ) - timedelta(days=1)
-      delta = end_of_month - first_of_month
-  elif time_period == 'today':
-    today = date.today()
-    if modifier == "next":
-      # The "next today" is tomorrow ;-)
-      today = today + timedelta(days=1)
-    elif modifier == "last":
-      # The "last today" is yesterday ;-)
-      today = today - timedelta(days=1)
-    year, month, day = today.year, today.month, today.day
-    delta = None
-  elif time_period == 'tomorrow':
-    tomorrow = date.today() + timedelta(days=1)
-    if modifier == "next":
-      # The "next tomorrow" is two days from now ;-)
-      tomorrow = tomorrow + timedelta(days=1)
-    elif modifier == "last":
-      # The "last tomorrow" is today ;-)
-      tomorrow = tomorrow - timedelta(days=1)
-    year, month, day = tomorrow.year, tomorrow.month, tomorrow.day
-    delta = None
-  elif time_period == 'yesterday':
-    yesterday = date.today() + timedelta(days=-1)
-    if modifier == "next":
-      # The "next yesterday" is today ;-)
-      yesterday = yesterday + timedelta(days=1)
-    elif modifier == "last":
-      # The "last yesterday" was two days ago ;-)
-      yesterday = yesterday - timedelta(days=1)
-    year, month, day = yesterday.year, yesterday.month, yesterday.day
-    delta = None
-  elif time_period in ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday',
-                       'sunday']:
-    today = date.today()
-    monday = today - timedelta(days=today.weekday())
-    if time_period == "monday":
-      start = monday
-    elif time_period == "tuesday":
-      start = monday + timedelta(days=1)
-    elif time_period == "wednesday":
-      start = monday + timedelta(days=2)
-    elif time_period == "thursday":
-      start = monday + timedelta(days=3)
-    elif time_period == "friday":
-      start = monday + timedelta(days=4)
-    elif time_period == "saturday":
-      start = monday + timedelta(days=5)
-    elif time_period == "sunday":
-      start = monday + timedelta(days=6)
-    else:
-      print(f"{time_period}? Sure, I'll work on it.")
-      sys.exit(1)
-
-    if modifier == "next":
-      start += timedelta(weeks=1)
-    elif modifier == "last":
-      start -= timedelta(weeks=1)
-
-    year, month, day = start.year, start.month, start.day
-    delta = None
-  elif time_period in ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
-                       'september', 'october', 'november', 'december']:
-    if time_period == "january":
-      first_of_month = date.today().replace(month=1, day=1)
-    elif time_period == "february":
-      first_of_month = date.today().replace(month=2, day=1)
-    elif time_period == "march":
-      first_of_month = date.today().replace(month=3, day=1)
-    elif time_period == "april":
-      first_of_month = date.today().replace(month=4, day=1)
-    elif time_period == "may":
-      first_of_month = date.today().replace(month=5, day=1)
-    elif time_period == "june":
-      first_of_month = date.today().replace(month=6, day=1)
-    elif time_period == "july":
-      first_of_month = date.today().replace(month=7, day=1)
-    elif time_period == "august":
-      first_of_month = date.today().replace(month=8, day=1)
-    elif time_period == "september":
-      first_of_month = date.today().replace(month=9, day=1)
-    elif time_period == "october":
-      first_of_month = date.today().replace(month=10, day=1)
-    elif time_period == "november":
-      first_of_month = date.today().replace(month=11, day=1)
-    elif time_period == "december":
-      first_of_month = date.today().replace(month=12, day=1)
-
-    if modifier == "next":
-      first_of_month = first_of_month.replace(year=first_of_month.year+1)
-    elif modifier == "last":
-      first_of_month = first_of_month.replace(year=first_of_month.year-1)
-
-    year, month, day = first_of_month.year, first_of_month.month, first_of_month.day
-    end_of_month = first_of_month.replace(
-      month=first_of_month.month+1 if first_of_month.month != 12 else 1,
-      year=first_of_month.year+1 if first_of_month.month == 12 else first_of_month.year
-    ) - timedelta(days=1)
-    delta = end_of_month - first_of_month
-  elif time_period == 'week':
-    today = date.today()
-    monday = today - timedelta(days=today.weekday())
-    if modifier == "next":
-      monday += timedelta(weeks=1)
-    elif modifier == "last":
-      monday -= timedelta(weeks=1)
-    year, month, day = monday.year, monday.month, monday.day
-    delta = timedelta(days=6)
-  elif time_period == 'month':
-    first_of_month = date.today().replace(day=1)
-    if modifier == "next":
-      first_of_month = first_of_month.replace(
-        month=first_of_month.month+1 if first_of_month.month != 12 else 1,
-        year=first_of_month.year+1 if first_of_month.month == 12 else first_of_month.year
-      )
-    elif modifier == "last":
-      first_of_month = first_of_month.replace(
-        month=first_of_month.month-1 if first_of_month.month != 1 else 12,
-        year=first_of_month.year-1 if first_of_month.month == 1 else first_of_month.year
-      )
-    year, month, day = first_of_month.year, first_of_month.month, first_of_month.day
-    end_of_month = first_of_month.replace(
-      month=first_of_month.month+1 if first_of_month.month != 12 else 1,
-      year=first_of_month.year+1 if first_of_month.month == 12 else first_of_month.year
-    ) - timedelta(days=1)
-    delta = end_of_month - first_of_month
-  elif time_period == 'year':
-    new_years_day = date.today().replace(month=1, day=1)
-    if modifier == "next":
-      new_years_day = new_years_day.replace(year=new_years_day.year+1)
-    elif modifier == "last":
-      new_years_day = new_years_day.replace(year=new_years_day.year-1)
-    year, month, day = new_years_day.year, new_years_day.month, new_years_day.day
-    last_day_of_year = new_years_day.replace(year=new_years_day.year+1) - timedelta(days=1)
-    delta = last_day_of_year - new_years_day
-  else:
-    print(f"Illegal time period: {time_period}")
+  try:
+    start, end = period_bounds(time_period, offset, date.today())
+  except (ValueError, OverflowError) as error:
+    print(error)
     sys.exit(1)
 
-  events = get_events(calendar_file, include_snoozes, include_remind_time, show_id,
-                      year, month, day, delta)
+  events = get_events(calendar_file, include_snoozes, include_remind_time, show_id, start, end)
   if events:
     events = sort_events(events)
     print('\n'.join(format_events(events, verbose)))
@@ -312,7 +217,7 @@ if __name__ == "__main__":
 
   # If viewcal is run with no arguments, interpret this as if it were `viewcal today`:
   if len(sys.argv) == 1:
-    main(default_cal, None, "today", False, False, False, False)
+    main(default_cal, 0, "today", False, False, False, False)
     sys.exit(0)
 
   # Otherwise parse the command line arguments:
@@ -342,9 +247,9 @@ if __name__ == "__main__":
     action='store_true'
   )
   parser.add_argument(
-    'MODIFIER', choices=['this', 'next', 'last'], nargs='?',
-    help="(if left unspecified, defaults to 'this'); show the events for this PERIOD, the next \
-    PERIOD, or the last PERIOD, respectively."
+    'MODIFIER', type=parse_modifier, nargs='*', metavar='{this,next,last}',
+    help="repeat 'next' or 'last' to move forward or backward one period at a time; "
+         "'this' leaves the period unchanged"
   )
   parser.add_argument(
     'PERIOD',
@@ -353,10 +258,10 @@ if __name__ == "__main__":
     tomorrow, yesterday, january, february, march, april, may, june, july, august, september, \
     october, november, december, yyyy-mm-dd, yyyy-mm, yyyy"
   )
-  args = parser.parse_args()
+  args = parser.parse_intermixed_args()
   main(
     args.calendar or default_cal,
-    args.MODIFIER.lower() if args.MODIFIER else args.MODIFIER,
+    sum(args.MODIFIER),
     args.PERIOD.lower(),
     args.all,
     args.reminders,

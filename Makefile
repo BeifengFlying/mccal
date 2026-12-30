@@ -226,6 +226,22 @@ viewcal_test: | test/output
 	echo "---TC53 Completed---" >> $|/result.txt
 	faketime '2024-01-01' ./viewcal -v --calendar $(calfile) this year >> $|/result.txt
 	echo "---TC54 Completed---" >> $|/result.txt
+	faketime '2024-02-27' ./viewcal --calendar $(calfile) next next today >> $|/result.txt
+	echo "---TC55 Completed---" >> $|/result.txt
+	faketime '2024-03-18' ./viewcal --calendar $(calfile) last last week >> $|/result.txt
+	echo "---TC56 Completed---" >> $|/result.txt
+	faketime '2024-11-30' ./viewcal --calendar $(calfile) next next month >> $|/result.txt
+	echo "---TC57 Completed---" >> $|/result.txt
+	faketime '2024-01-24' ./viewcal --calendar $(calfile) last last wednesday >> $|/result.txt
+	echo "---TC58 Completed---" >> $|/result.txt
+	faketime '2022-08-31' ./viewcal --calendar $(calfile) next next october >> $|/result.txt
+	echo "---TC59 Completed---" >> $|/result.txt
+	faketime '2025-02-28' ./viewcal --calendar $(calfile) last last year >> $|/result.txt
+	echo "---TC60 Completed---" >> $|/result.txt
+	faketime '2024-02-29' ./viewcal --calendar $(calfile) last this next today >> $|/result.txt
+	echo "---TC61 Completed---" >> $|/result.txt
+	faketime '2024-02-29' ./viewcal --calendar $(calfile) last last month >> $|/result.txt
+	echo "---TC62 Completed---" >> $|/result.txt
 	diff -q test/expected/viewcal_expected.txt $|/result.txt
 	@echo "Test of viewcal succeeded!"
 
